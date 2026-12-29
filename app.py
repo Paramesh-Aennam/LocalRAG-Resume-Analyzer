@@ -1,76 +1,266 @@
-import streamlit as st
-import ollama
-from utils import (
-    extract_text_from_pdf,
-    chunk_text,
-    build_faiss_index,
-    retrieve_top_chunks,
-    generate_linkedin_summary
-)
+"""Streamlit application for chatting with an uploaded PDF resume via local RAG + Ollama."""
 
+from __future__ import annotations
+
+import hashlib
 import os
+
 os.environ["STREAMLIT_WATCHER_TYPE"] = "none"
 
-text = ""
+import ollama
+import streamlit as st
 
-st.set_page_config(page_title="Ask Your Resume", layout="centered")
-st.title("📄 Ask Your Resume – Powered by Ollama")
+from utils import (
+    build_faiss_index,
+    call_ollama,
+    chunk_text,
+    extract_text_from_pdf,
+    generate_linkedin_summary,
+    retrieve_top_chunks_with_scores,
+)
 
-# Initialize session state
-if "chat_history" not in st.session_state:
+DEFAULT_MODELS = ["llama3", "llama3.2", "mistral", "gemma2"]
+SAMPLE_QUESTIONS = [
+    "What are the candidate's core technical skills?",
+    "Summarize internships, projects, and measurable impact.",
+    "Generate 5 mock interview questions tailored to this resume.",
+]
+
+
+def get_available_ollama_models() -> tuple[list[str], bool]:
+    """Fetch locally pulled Ollama models, falling back cleanly if Ollama is offline."""
+    try:
+        response = ollama.list()
+        models: list[str] = []
+        for item in getattr(response, "models", []) or []:
+            name = getattr(item, "model", None)
+            if not name and isinstance(item, dict):
+                name = item.get("model") or item.get("name")
+            if name:
+                models.append(name)
+        if models:
+            return models, True
+        return DEFAULT_MODELS, True
+    except Exception:
+        return DEFAULT_MODELS, False
+
+
+def init_session_state() -> None:
+    """Ensure all expected keys exist in Streamlit session state."""
+    defaults = {
+        "chat_history": [],
+        "index": None,
+        "chunks": None,
+        "resume_text": "",
+        "resume_signature": None,
+        "linkedin_summary": None,
+        "linkedin_pdf_path": None,
+        "pending_query": None,
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+def reset_resume_state() -> None:
+    """Reset chat, index, and generated outputs when a new resume is indexed."""
     st.session_state.chat_history = []
-if "index" not in st.session_state:
-    st.session_state.index = None
-if "chunks" not in st.session_state:
-    st.session_state.chunks = None
+    st.session_state.linkedin_summary = None
+    st.session_state.linkedin_pdf_path = None
+    st.session_state.pending_query = None
 
-# Upload and process file
-uploaded_file = st.file_uploader("Upload your Resume (PDF)", type=["pdf"])
-if uploaded_file and st.session_state.index is None:
-    with st.spinner("🔍 Extracting text from resume..."):
-        text = extract_text_from_pdf(uploaded_file)
-        if not text.strip():
-            st.error("No readable text found in PDF.")
-            st.stop()
-        st.success("✅ Resume text extracted.")
 
-    with st.spinner("📚 Chunking and indexing your resume..."):
-        chunks = chunk_text(text)
-        index, _ = build_faiss_index(chunks)
-        st.session_state.chunks = chunks
-        st.session_state.index = index
-        st.success("✅ Resume indexed and ready!")
+def build_grounded_prompt(
+    query: str,
+    retrieved: list[tuple[str, float]],
+    chat_history: list[dict],
+) -> str:
+    """Construct a RAG prompt with retrieved excerpts and recent conversation turns."""
+    context_blocks = [
+        f"[Excerpt {idx} | similarity {score:.0%}]\n{chunk}"
+        for idx, (chunk, score) in enumerate(retrieved, start=1)
+    ]
+    context_text = "\n\n".join(context_blocks)
 
-# Display chat history
-for i, (q, a) in enumerate(st.session_state.chat_history):
-    with st.chat_message("user"):
-        st.markdown(q)
-    with st.chat_message("assistant"):
-        st.markdown(a)
+    recent_turns = chat_history[-3:]
+    history_lines = []
+    for turn in recent_turns:
+        history_lines.append(f"User: {turn['query']}\nAssistant: {turn['answer']}")
+    history_section = "\n\n".join(history_lines)
 
-# Chat input
-query = st.chat_input("💬 Ask something about your resume")
-if query and st.session_state.index is not None:
-    with st.chat_message("user"):
-        st.markdown(query)
+    prompt_parts = [f"Resume Excerpts:\n{context_text}"]
+    if history_section:
+        prompt_parts.append(f"Recent Conversation:\n{history_section}")
+    prompt_parts.append(f"Current Question: {query}")
+    return "\n\n---\n\n".join(prompt_parts)
 
-    with st.spinner("🤖 Thinking..."):
-        try:
-            top_chunks = retrieve_top_chunks(query, st.session_state.chunks, st.session_state.index)
-            context = "\n\n".join(top_chunks)
 
-            prompt = f"Based on the resume content below, answer the question:\n\n{context}\n\nQuestion: {query}"
+def answer_resume_query(query: str, model_name: str, top_k: int) -> None:
+    """Run retrieval + Ollama generation for a user query and append to chat history."""
+    retrieved = retrieve_top_chunks_with_scores(
+        query,
+        st.session_state.chunks,
+        st.session_state.index,
+        top_k=top_k,
+    )
+    prompt = build_grounded_prompt(query, retrieved, st.session_state.chat_history)
+    system_prompt = (
+        "You are a helpful career and resume assistant. Answer strictly using the provided "
+        "resume excerpts. If a detail is missing from the resume, clearly state that it is "
+        "not mentioned rather than guessing."
+    )
+    answer = call_ollama(prompt, model=model_name, system_prompt=system_prompt)
+    st.session_state.chat_history.append(
+        {"query": query, "answer": answer, "sources": retrieved}
+    )
 
-            response = ollama.chat(
-                model="llama3",
-                messages=[{"role": "user", "content": prompt}]
-            )
-            answer = response['message']['content']
 
+def main() -> None:
+    st.set_page_config(page_title="Ask Your Resume", page_icon="📄", layout="centered")
+    init_session_state()
+
+    st.title("📄 Ask Your Resume")
+    st.caption("Local RAG resume assistant powered by FAISS, Sentence Transformers, and Ollama")
+
+    # Sidebar controls
+    with st.sidebar:
+        st.header("⚙️ Settings")
+        available_models, ollama_online = get_available_ollama_models()
+        if ollama_online:
+            st.success("Ollama connected")
+        else:
+            st.warning("Ollama not reachable locally — start `ollama serve` before chatting.")
+
+        selected_model = st.selectbox("Ollama Model", options=available_models, index=0)
+        custom_model = st.text_input(
+            "Or custom model tag",
+            value="",
+            placeholder="e.g. llama3.2:3b",
+        ).strip()
+        active_model = custom_model or selected_model
+
+        chunk_size = st.slider("Chunk Size (words)", min_value=60, max_value=240, value=120, step=20)
+        max_overlap = min(60, chunk_size - 20)
+        overlap = st.slider("Chunk Overlap (words)", min_value=0, max_value=max_overlap, value=min(25, max_overlap), step=5)
+        top_k = st.slider("Top-K Retrieved Chunks", min_value=1, max_value=6, value=3)
+
+        if st.session_state.resume_text:
+            st.divider()
+            word_count = len(st.session_state.resume_text.split())
+            chunk_count = len(st.session_state.chunks or [])
+            col1, col2 = st.columns(2)
+            col1.metric("Words", word_count)
+            col2.metric("Chunks", chunk_count)
+
+            if st.button("Clear Chat History", use_container_width=True):
+                st.session_state.chat_history = []
+                st.rerun()
+
+    # Upload and index resume
+    uploaded_file = st.file_uploader("Upload your Resume (PDF)", type=["pdf"])
+    if uploaded_file is not None:
+        file_bytes = uploaded_file.getvalue()
+        file_hash = hashlib.sha256(file_bytes).hexdigest()[:12]
+        signature = (uploaded_file.name, file_hash, chunk_size, overlap)
+
+        if st.session_state.resume_signature != signature:
+            with st.spinner("🔍 Extracting and indexing your resume..."):
+                text = extract_text_from_pdf(uploaded_file)
+                if not text:
+                    st.error("No readable text found in this PDF. Try a text-based PDF rather than a scanned image.")
+                    st.stop()
+
+                chunks = chunk_text(text, chunk_size=chunk_size, overlap=overlap)
+                index, _ = build_faiss_index(chunks)
+
+                is_new_file = (
+                    st.session_state.resume_signature is None
+                    or st.session_state.resume_signature[:2] != signature[:2]
+                )
+                if is_new_file:
+                    reset_resume_state()
+
+                st.session_state.resume_text = text
+                st.session_state.chunks = chunks
+                st.session_state.index = index
+                st.session_state.resume_signature = signature
+                st.success(f"✅ Indexed `{uploaded_file.name}` into {len(chunks)} searchable chunks.")
+
+    if st.session_state.index is None:
+        st.info("Upload a PDF resume above to unlock Q&A chat and LinkedIn summary generation.")
+        return
+
+    chat_tab, summary_tab = st.tabs(["💬 Chat with Resume", "✨ LinkedIn Summary"])
+
+    with chat_tab:
+        st.markdown("**Quick prompts:**")
+        cols = st.columns(len(SAMPLE_QUESTIONS))
+        for col, sample_q in zip(cols, SAMPLE_QUESTIONS):
+            if col.button(sample_q, use_container_width=True):
+                st.session_state.pending_query = sample_q
+
+        for turn in st.session_state.chat_history:
+            with st.chat_message("user"):
+                st.markdown(turn["query"])
             with st.chat_message("assistant"):
-                st.markdown(answer)
+                st.markdown(turn["answer"])
+                sources = turn.get("sources") or []
+                if sources:
+                    with st.expander("🔍 Retrieved Resume Excerpts"):
+                        for idx, (chunk, score) in enumerate(sources, start=1):
+                            st.markdown(f"**Excerpt {idx}** *(relevance: {score:.0%})*")
+                            st.caption(chunk)
 
-            st.session_state.chat_history.append((query, answer))
+        typed_query = st.chat_input("💬 Ask something about your resume")
+        active_query = typed_query or st.session_state.pop("pending_query", None)
+        if active_query:
+            with st.chat_message("user"):
+                st.markdown(active_query)
+            with st.spinner(f"🤖 Generating answer with `{active_model}`..."):
+                try:
+                    answer_resume_query(active_query, active_model, top_k)
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not query Ollama (`{active_model}`): {exc}")
 
-        except Exception as e:
-            st.error(f"Something went wrong with Ollama: {e}")
+    with summary_tab:
+        st.subheader("Generate a LinkedIn-Style Summary")
+        tone = st.selectbox(
+            "Summary Tone",
+            options=["Professional & Impact-Driven", "Student / Entry-Level", "Concise Executive"],
+        )
+        if st.button("Generate LinkedIn Summary", type="primary"):
+            with st.spinner(f"✍️ Writing summary with `{active_model}`..."):
+                try:
+                    def _llm(prompt: str) -> str:
+                        toned_prompt = f"Tone: {tone}.\n\n{prompt}"
+                        return call_ollama(toned_prompt, model=active_model)
+
+                    summary, pdf_path = generate_linkedin_summary(
+                        st.session_state.resume_text,
+                        _llm,
+                    )
+                    st.session_state.linkedin_summary = summary
+                    st.session_state.linkedin_pdf_path = pdf_path
+                except Exception as exc:
+                    st.error(f"Failed to generate summary with Ollama (`{active_model}`): {exc}")
+
+        if st.session_state.linkedin_summary:
+            st.text_area(
+                "Generated Summary",
+                value=st.session_state.linkedin_summary,
+                height=220,
+            )
+            pdf_path = st.session_state.linkedin_pdf_path
+            if pdf_path and os.path.exists(pdf_path):
+                with open(pdf_path, "rb") as pdf_file:
+                    st.download_button(
+                        label="⬇️ Download Summary PDF",
+                        data=pdf_file.read(),
+                        file_name="linkedin_summary.pdf",
+                        mime="application/pdf",
+                    )
+
+
+if __name__ == "__main__":
+    main()
