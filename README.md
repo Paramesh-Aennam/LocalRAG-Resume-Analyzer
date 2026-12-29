@@ -1,127 +1,115 @@
 # Ask-Your-Resume
-**Ask Your Resume** is an AI-powered web app that allows you to interact with your resume using natural language queries. Built with Streamlit, FAISS, and Ollama, it transforms your static resume into an intelligent, searchable chatbot powered by local LLMs.
----
-## ✨ Features
-- Upload your resume in `.pdf` format.
-  <p align='center'>
-    <img src="images/Interface_Resume.png",alt='upload' width=600>
-  </p>
-- Extracts and chunks resume text for better searchability.
-  <p align='center'>
-    <img src="images/Upload_Resume.png",alt='chunking' width=600>
-  </p>
-- Uses FAISS for semantic similarity search.
-- Local language generation with **LLaMA 3 via Ollama**.
-- Ask questions like:
-  - "What are my technical skills?"
-  - "Where did I intern?"
-  - "List my certifications."
-- 🔁 Maintains chat session state (ask follow-ups).
 
-  ---
+**Ask Your Resume** is an AI-powered local RAG web application that turns a static PDF resume into an interactive Q&A assistant, LinkedIn summary generator, and Job Description (JD) match analyzer — built with **Streamlit**, **FAISS**, **Sentence Transformers**, and **Ollama**.
+
+---
+
+## ✨ Features
+
+- **PDF Resume Q&A (RAG):** Upload any text-based `.pdf` resume, automatically re-index when uploading a new file, and chat with conversation context.
+  <p align='center'>
+    <img src="images/Interface_Resume.png" alt="upload" width="600">
+  </p>
+- **Configurable Chunking & Source Citations:** Customize chunk size, overlapping word windows, and top-K retrieval in the sidebar, and inspect the exact retrieved resume excerpts with similarity scores beneath each answer.
+  <p align='center'>
+    <img src="images/Upload_Resume.png" alt="chunking" width="600">
+  </p>
+- **Dynamic Ollama Model Selection:** Automatically discovers locally installed Ollama models (with custom tag override and graceful offline fallback).
+- **LinkedIn Summary Generator + PDF Export:** Generate tailored LinkedIn-style summaries by tone and download them directly as a formatted PDF (`outputs/linkedin_summary.pdf`).
+- **Job Description Match & Skill Gap Analyzer:** Paste a target JD to compute chunk-aware semantic alignment, keyword coverage, matched vs. missing terms, and optional AI tailoring advice.
+- **Quick Career Prompts:** One-click prompts for technical skills, measurable impact, and tailored mock interview questions.
+
+  <p align='center'>
+    <img src="images/Thinking.png" alt="thinking" width="600">
+  </p>
+  <p align='center'>
+    <img src="images/Reply.png" alt="response1" width="600">
+  </p>
+  <p align='center'>
+    <img src="images/reply2.png" alt="response2" width="600">
+  </p>
+
+---
+
 ## 🧠 How It Works
 
-1. **Upload Resume**: Choose your `.pdf` resume file.
-2. **Text Extraction**: Extracts readable text using `pdfplumber` or `PyMuPDF`.
-3. **Chunking & Embedding**: Splits content into smaller parts and embeds with sentence transformers.
-4. **Vector Indexing**: Uses FAISS to store and search vectorized resume chunks.
-5. **Natural Language Query**: Your question + context → LLaMA 3 via `ollama`.
-6. **Response Generation**: Returns a context-aware answer.
-   <p align='center'>
-    <img src="images/Thinking.png",alt='thinks' width=600>
-  </p>
-  <br>  
-  <br>  
-  <p align='center'>
-    <img src="images/Reply.png",alt='response1' width=600>
-  </p>
-<br>
-<br>
-<p align='center'>
-    <img src="images/reply2.png",alt='response2' width=600>
-  </p>  
+1. **Upload Resume:** Extracts text from each page using `pdfplumber` and detects file changes automatically.
+2. **Overlapping Chunking & Embeddings:** Splits resume text into overlapping word chunks and embeds them locally with `all-MiniLM-L6-v2` (`sentence-transformers`).
+3. **FAISS Vector Search:** Stores L2-normalized embeddings in FAISS (`IndexFlatL2`) to retrieve top-K excerpts with cosine similarity scores.
+4. **Grounded Generation:** Combines retrieved resume excerpts + recent chat turns and queries a local LLM via `ollama`.
+5. **JD Match & Export:** Compares resume chunks against pasted Job Descriptions for skill-gap analysis and exports LinkedIn summaries to PDF via `fpdf`.
 
+---
 
 ## 📦 Tech Stack
 
-1. Frontend: Streamlit
-2. Backend     : Python, Ollama (LLaMA3)
-3. NLP Engine  : Retrieval-Augmented Generation (RAG)
-4. Embeddings  : Sentence Transformers or Gemini-compatible
-5. Search Index: FAISS
-6.   PDF Parsing:pdfplumber
+- **Frontend:** Streamlit
+- **Local LLM Runtime:** Ollama (e.g., `llama3`, `llama3.2`, `mistral`)
+- **Embeddings:** Sentence Transformers (`all-MiniLM-L6-v2`)
+- **Vector Index:** FAISS (`faiss-cpu`)
+- **PDF Parsing & Export:** `pdfplumber`, `fpdf`
+- **Testing:** `pytest` + Streamlit `AppTest`
+
+---
 
 ## 📁 Project Structure
-Ask your Resume
-- app.py
-- utils.py
-- requirements.txt
-- README.md
-- resumes
-    - sample resumes
+
+```text
+Ask-Your-Resume/
+├── app.py              # Streamlit UI (Chat, LinkedIn Summary, JD Match tabs)
+├── utils.py            # PDF parsing, chunking, FAISS RAG, JD analyzer & PDF export
+├── test_utils.py       # Unit and UI smoke tests (pytest)
+├── requirements.txt    # Python dependencies
+├── images/             # UI screenshots
+└── README.md
+```
+
+---
 
 ## 🛠 Installation & Setup
-Step 1: Clone the repo (run in terminal)
-<br>
-<br>
-git clone  https://github.com/DIVYANSH-TEJA-09/Ask-Your-Resume  
-cd ask-your-resume
-<br>
-<br>
-Step 2: Create a virtual environment
-<br>
-<br>
-python -m venv .venv  
-source .venv/bin/activate    # macOS/Linux  
-.venv\Scripts\activate       # Windows  
-<br>
-<br>  
-Step 3: Install Python dependencies  
-<br>
-<br>
+
+### Step 1: Clone the repository
+```bash
+git clone https://github.com/<your-username>/Ask-Your-Resume.git
+cd Ask-Your-Resume
+```
+
+### Step 2: Create a virtual environment
+```bash
+python -m venv .venv
+source .venv/bin/activate      # macOS / Linux
+# .venv\Scripts\activate       # Windows
+```
+
+### Step 3: Install Python dependencies
+```bash
 pip install -r requirements.txt
-<br>
-<br>
-## 🦙 How to Install Ollama & LLaMA 3
-Step 4: Install Ollama
-- Visit https://ollama.com and download the app for your OS:
+```
 
-- macOS: brew install ollama
+### Step 4: Install Ollama and pull a model
+1. Download Ollama from [ollama.com](https://ollama.com) (or `brew install ollama` on macOS).
+2. Start the Ollama server and pull a model:
+   ```bash
+   ollama serve
+   ollama pull llama3
+   ```
 
-- Windows: Download the installer from the website
+### Step 5: Run the app
+```bash
+streamlit run app.py
+```
 
-- Linux:(run)
-  <br>
-  <br>
-  curl -fsSL https://ollama.com/install.sh | sh
-  <br>
-  <br>
-  - Then run the Ollama server:
-  <br>
-  <br>
-  ollama serve
-<br>
-<br>
-Step 5: Download and Run LLaMA 3
-To download and run the LLaMA 3 model:
-<br>
-<br>
-ollama run llama3
-<br>
-<br>
-Wait for it to pull the model (~4–8GB depending on the version). Once downloaded, Ollama will keep the model ready for all future use.
-## Sample Questions to Ask
-- What tools do I know?
+---
 
-- Where did I intern?
+## 🧪 Running Tests
 
-- List my certifications.
+Run the unit and Streamlit UI test suite with:
+```bash
+pytest -v test_utils.py
+```
 
-- What's my academic background?
+---
 
-- Generate a LinkedIn-style summary.
+## 🙌 Acknowledgements
 
-- Compare with a reference resume.
-
-
-
+Built upon the initial starter concept from [DIVYANSH-TEJA-09/Ask-Your-Resume](https://github.com/DIVYANSH-TEJA-09/Ask-Your-Resume), extended with macOS OpenMP/FAISS stability fixes, overlapping chunk retrieval, citation scores, dynamic model & re-upload handling, LinkedIn PDF export, Job Description gap analysis, and automated tests.
