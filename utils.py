@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+import re
 from typing import Callable
 
 # Prevent OpenMP / tokenizer thread contention between PyTorch and FAISS on macOS.
@@ -30,6 +31,130 @@ _UNICODE_REPLACEMENTS = str.maketrans(
         "\u2022": "*",
         "\u2026": "...",
         "\u00a0": " ",
+    }
+)
+
+_STOPWORDS = frozenset(
+    {
+        "about",
+        "ability",
+        "across",
+        "also",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "building",
+        "but",
+        "by",
+        "can",
+        "collaborate",
+        "communication",
+        "company",
+        "degree",
+        "develop",
+        "developing",
+        "development",
+        "driven",
+        "education",
+        "engineering",
+        "environment",
+        "etc",
+        "experience",
+        "for",
+        "from",
+        "good",
+        "great",
+        "hands",
+        "have",
+        "help",
+        "high",
+        "in",
+        "including",
+        "into",
+        "is",
+        "it",
+        "its",
+        "job",
+        "join",
+        "knowledge",
+        "looking",
+        "make",
+        "may",
+        "more",
+        "must",
+        "new",
+        "nice",
+        "not",
+        "of",
+        "on",
+        "one",
+        "only",
+        "or",
+        "other",
+        "our",
+        "out",
+        "own",
+        "plus",
+        "preferred",
+        "problem",
+        "problems",
+        "proficiency",
+        "proficient",
+        "project",
+        "projects",
+        "qualifications",
+        "related",
+        "required",
+        "requirements",
+        "responsibilities",
+        "role",
+        "seeking",
+        "should",
+        "skills",
+        "software",
+        "solid",
+        "solving",
+        "strong",
+        "support",
+        "system",
+        "systems",
+        "team",
+        "teams",
+        "technical",
+        "technologies",
+        "that",
+        "the",
+        "their",
+        "them",
+        "this",
+        "through",
+        "to",
+        "understanding",
+        "up",
+        "use",
+        "using",
+        "well",
+        "we",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "will",
+        "with",
+        "work",
+        "working",
+        "would",
+        "written",
+        "year",
+        "years",
+        "you",
+        "your",
     }
 )
 
@@ -173,3 +298,72 @@ def generate_linkedin_summary(
     pdf.output(target_path)
 
     return summary, target_path
+
+
+def extract_keywords(text: str) -> set[str]:
+    """Extract normalized candidate skill and domain keywords from free text."""
+    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9+#./-]*", text)
+    keywords: set[str] = set()
+    for raw in tokens:
+        cleaned = raw.lower().strip("./-")
+        if len(cleaned) < 2 or cleaned.isdigit() or cleaned in _STOPWORDS:
+            continue
+        keywords.add(cleaned)
+    return keywords
+
+
+def analyze_jd_match(resume_text: str, jd_text: str) -> dict:
+    """Compute chunk-aware semantic similarity and keyword gap between resume and JD."""
+    if not resume_text.strip() or not jd_text.strip():
+        raise ValueError("Both resume_text and jd_text must be non-empty")
+
+    resume_chunks = chunk_text(resume_text, chunk_size=120, overlap=25) or [resume_text]
+    jd_chunks = chunk_text(jd_text, chunk_size=150, overlap=25) or [jd_text]
+
+    resume_vecs = encode_texts(resume_chunks)
+    jd_vecs = encode_texts(jd_chunks)
+
+    # Mean-pool normalized JD chunk vectors and re-normalize to represent the full JD.
+    jd_vec = jd_vecs.mean(axis=0, keepdims=True).astype("float32")
+    faiss.normalize_L2(jd_vec)
+
+    similarities = (resume_vecs @ jd_vec.T).ravel()
+    top_count = min(3, len(similarities))
+    top_sims = np.sort(similarities)[-top_count:]
+    semantic_score = max(0.0, min(100.0, float(np.mean(top_sims)) * 100.0))
+
+    resume_terms = extract_keywords(resume_text)
+    jd_terms = extract_keywords(jd_text)
+    matched_terms = sorted(resume_terms & jd_terms)
+    missing_terms = sorted(jd_terms - resume_terms)
+    keyword_coverage = (len(matched_terms) / len(jd_terms) * 100.0) if jd_terms else 0.0
+
+    return {
+        "semantic_score": round(semantic_score, 1),
+        "keyword_coverage": round(keyword_coverage, 1),
+        "matched_terms": matched_terms,
+        "missing_terms": missing_terms,
+    }
+
+
+def generate_jd_feedback(
+    resume_text: str,
+    jd_text: str,
+    match_report: dict,
+    llm_callback: Callable[[str], str],
+) -> str:
+    """Generate actionable tailoring recommendations based on JD gap analysis."""
+    matched_preview = ", ".join(match_report.get("matched_terms", [])[:20]) or "None detected"
+    missing_preview = ", ".join(match_report.get("missing_terms", [])[:20]) or "None detected"
+    prompt = (
+        "You are a technical recruiter and resume coach. Compare the candidate resume "
+        "against the job description and give 4-5 concise, practical bullet points on how "
+        "to tailor the resume honestly (without inventing fake experience).\n\n"
+        f"Semantic Alignment: {match_report.get('semantic_score', 0)}%\n"
+        f"Keyword Coverage: {match_report.get('keyword_coverage', 0)}%\n"
+        f"Matched Terms: {matched_preview}\n"
+        f"Missing Terms from JD: {missing_preview}\n\n"
+        f"Job Description:\n{jd_text[:2500]}\n\n"
+        f"Resume:\n{resume_text[:3000]}"
+    )
+    return llm_callback(prompt)

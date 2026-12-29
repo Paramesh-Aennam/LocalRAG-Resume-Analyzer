@@ -11,10 +11,12 @@ import ollama
 import streamlit as st
 
 from utils import (
+    analyze_jd_match,
     build_faiss_index,
     call_ollama,
     chunk_text,
     extract_text_from_pdf,
+    generate_jd_feedback,
     generate_linkedin_summary,
     retrieve_top_chunks_with_scores,
 )
@@ -56,6 +58,9 @@ def init_session_state() -> None:
         "linkedin_summary": None,
         "linkedin_pdf_path": None,
         "pending_query": None,
+        "jd_text": "",
+        "jd_match_report": None,
+        "jd_ai_feedback": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -68,6 +73,8 @@ def reset_resume_state() -> None:
     st.session_state.linkedin_summary = None
     st.session_state.linkedin_pdf_path = None
     st.session_state.pending_query = None
+    st.session_state.jd_match_report = None
+    st.session_state.jd_ai_feedback = None
 
 
 def build_grounded_prompt(
@@ -190,7 +197,9 @@ def main() -> None:
         st.info("Upload a PDF resume above to unlock Q&A chat and LinkedIn summary generation.")
         return
 
-    chat_tab, summary_tab = st.tabs(["💬 Chat with Resume", "✨ LinkedIn Summary"])
+    chat_tab, summary_tab, match_tab = st.tabs(
+        ["💬 Chat with Resume", "✨ LinkedIn Summary", "🎯 JD Match & Gap"]
+    )
 
     with chat_tab:
         st.markdown("**Quick prompts:**")
@@ -260,6 +269,60 @@ def main() -> None:
                         file_name="linkedin_summary.pdf",
                         mime="application/pdf",
                     )
+
+    with match_tab:
+        st.subheader("Job Description Match & Skill Gap Analyzer")
+        jd_input = st.text_area(
+            "Paste a target Job Description",
+            value=st.session_state.jd_text,
+            height=180,
+            placeholder="Paste role responsibilities, required skills, and tools...",
+        )
+        st.session_state.jd_text = jd_input
+
+        if st.button("Analyze Resume vs. JD", type="primary"):
+            if not jd_input.strip():
+                st.warning("Paste a job description first to run the analysis.")
+            else:
+                with st.spinner("🔎 Computing semantic alignment and keyword overlap..."):
+                    st.session_state.jd_match_report = analyze_jd_match(
+                        st.session_state.resume_text,
+                        jd_input,
+                    )
+                    st.session_state.jd_ai_feedback = None
+
+        report = st.session_state.jd_match_report
+        if report:
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Semantic Alignment", f"{report['semantic_score']}%")
+            m2.metric("Keyword Coverage", f"{report['keyword_coverage']}%")
+            m3.metric("Matched Keywords", len(report["matched_terms"]))
+
+            col_match, col_gap = st.columns(2)
+            with col_match:
+                st.markdown("**✅ Matched Terms**")
+                matched_display = ", ".join(report["matched_terms"][:30]) or "None"
+                st.caption(matched_display)
+            with col_gap:
+                st.markdown("**⚠️ Missing JD Terms**")
+                missing_display = ", ".join(report["missing_terms"][:30]) or "None"
+                st.caption(missing_display)
+
+            if st.button("Get AI Tailoring Suggestions"):
+                with st.spinner(f"🤖 Generating tailoring advice with `{active_model}`..."):
+                    try:
+                        st.session_state.jd_ai_feedback = generate_jd_feedback(
+                            st.session_state.resume_text,
+                            jd_input,
+                            report,
+                            lambda p: call_ollama(p, model=active_model),
+                        )
+                    except Exception as exc:
+                        st.error(f"Could not generate AI feedback with Ollama (`{active_model}`): {exc}")
+
+            if st.session_state.jd_ai_feedback:
+                st.markdown("**💡 Tailoring Recommendations**")
+                st.markdown(st.session_state.jd_ai_feedback)
 
 
 if __name__ == "__main__":
