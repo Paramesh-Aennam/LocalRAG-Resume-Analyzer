@@ -1,6 +1,6 @@
-# Ask-Your-Resume
+# LocalRAG Resume Analyzer
 
-**Ask Your Resume** is an AI-powered local RAG web application that turns a static PDF resume into an interactive Q&A assistant, LinkedIn summary generator, and Job Description (JD) match analyzer — built with **Streamlit**, **FAISS**, **Sentence Transformers**, and **Ollama**.
+**LocalRAG Resume Analyzer** is an AI-powered local RAG web application that turns a static PDF resume into an interactive Q&A assistant, LinkedIn summary generator, and Job Description (JD) match analyzer — built with **Streamlit**, **FAISS**, **Sentence Transformers**, and **Ollama**.
 
 ---
 
@@ -55,7 +55,7 @@
 ## 📁 Project Structure
 
 ```text
-Ask-Your-Resume/
+localrag-resume-analyzer/
 ├── app.py              # Streamlit UI (Chat, LinkedIn Summary, JD Match tabs)
 ├── utils.py            # PDF parsing, chunking, FAISS RAG, JD analyzer & PDF export
 ├── test_utils.py       # Unit and UI smoke tests (pytest)
@@ -70,8 +70,8 @@ Ask-Your-Resume/
 
 ### Step 1: Clone the repository
 ```bash
-git clone https://github.com/<your-username>/Ask-Your-Resume.git
-cd Ask-Your-Resume
+git clone https://github.com/<your-username>/localrag-resume-analyzer.git
+cd localrag-resume-analyzer
 ```
 
 ### Step 2: Create a virtual environment

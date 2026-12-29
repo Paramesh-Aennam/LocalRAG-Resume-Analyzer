@@ -123,10 +123,10 @@ def answer_resume_query(query: str, model_name: str, top_k: int) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Ask Your Resume", page_icon="📄", layout="centered")
+    st.set_page_config(page_title="LocalRAG Resume Analyzer", page_icon="📄", layout="centered")
     init_session_state()
 
-    st.title("📄 Ask Your Resume")
+    st.title("📄 LocalRAG Resume Analyzer")
     st.caption("Local RAG resume assistant powered by FAISS, Sentence Transformers, and Ollama")
 
     # Sidebar controls

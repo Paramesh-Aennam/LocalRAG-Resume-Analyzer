@@ -105,7 +105,7 @@ def test_generate_linkedin_summary_handles_unicode_and_exports_pdf(tmp_path):
     output_pdf = tmp_path / "linkedin_summary.pdf"
     sample_reply = (
         "Results-driven engineer \u2014 focused on AI & Python\u2026\n"
-        "\u2022 Built \u201cAsk Your Resume\u201d with FAISS \U0001f680"
+        "\u2022 Built \u201cLocalRAG Resume Analyzer\u201d with FAISS \U0001f680"
     )
     summary, path = generate_linkedin_summary(
         "Python developer with FAISS and Streamlit experience.",
@@ -117,7 +117,7 @@ def test_generate_linkedin_summary_handles_unicode_and_exports_pdf(tmp_path):
     assert output_pdf.exists()
     extracted = extract_text_from_pdf(str(output_pdf))
     assert "LinkedIn Profile Summary" in extracted
-    assert "Ask Your Resume" in extracted
+    assert "LocalRAG Resume Analyzer" in extracted
 
 
 def test_analyze_jd_match_and_feedback():
